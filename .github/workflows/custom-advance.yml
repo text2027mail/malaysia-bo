@@ -1,4 +1,4 @@
-name: Malaysia Custom Date
+name: Malaysia Custom Date (Advance)
 
 on:
   workflow_dispatch:
@@ -7,17 +7,9 @@ on:
         description: 'Target date (YYYY-MM-DD) in Malaysia time'
         required: true
         type: string
-      output_dir:
-        description: 'Output directory'
-        required: true
-        default: 'my-advance'
-        type: choice
-        options:
-          - my-advance
-          - my-boxoffice
 
 concurrency:
-  group: malaysia-custom-${{ inputs.target_date }}-${{ inputs.output_dir }}
+  group: malaysia-custom-${{ inputs.target_date }}
   cancel-in-progress: false
 
 permissions:
@@ -26,7 +18,7 @@ permissions:
 jobs:
   scrape:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 180
     steps:
       - name: Checkout code (public repo)
         uses: actions/checkout@v4
@@ -54,21 +46,22 @@ jobs:
           print('✓ Date OK: ${{ inputs.target_date }}')
           "
 
-      - name: Run custom scraper (retry on failure)
+      - name: Run custom advance scraper (retry on failure)
         env:
           GH_PAT:         ${{ secrets.GH_PAT }}
           REPO_OWNER:     text2027mail
           REPO_NAME:      malaysiabo2026
-          OUTPUT_DIR:     ${{ inputs.output_dir }}
+          OUTPUT_DIR:     my-advance
+          MODE:           advance
           TARGET_DATE:    ${{ inputs.target_date }}
           DAYS_AHEAD:     '0'
           PYTHONUNBUFFERED: '1'
         run: |
           set +e
           MAX_ATTEMPTS=3
-          echo "▸ Target date: $TARGET_DATE   ▸ Output: $OUTPUT_DIR"
+          echo "▸ Target date: $TARGET_DATE   ▸ Output: $OUTPUT_DIR (advance mode)"
           for attempt in $(seq 1 $MAX_ATTEMPTS); do
-            echo "══════════ Attempt $attempt / $MAX_ATTEMPTS — custom ($TARGET_DATE → $OUTPUT_DIR) ══════════"
+            echo "══════════ Attempt $attempt / $MAX_ATTEMPTS — custom advance ($TARGET_DATE) ══════════"
             python -u boxoffice.py
             rc=$?
             if [ $rc -eq 0 ]; then
