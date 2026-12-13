@@ -86,13 +86,7 @@ NON_INDIAN_LANGUAGES = {
 
 INDIAN_TITLE_HINTS = [
     "jailer", "sardar", "pushpa", "kgf", "kalki", "salaar", "leo", "vikram",
-    "coolie", "vettaiyan", "kantara", "mirzapur", "devara", "mandaadi",
-    "haiwaan", "vishwanath", "toxic", "ramayana", "annamalai", "annaamalai",
-    "rajakkal", "bhaarath", "maatrubhumi", "udhiram", "kadhal", "eetha",
-    "arivu", "aavi", "kutty", "gunmaaster", "yeh prem", "indian 2", "indian 3",
-    "thug life", "good bad ugly", "vidaamuyarchi", "jana nayagan", "baahubali",
-    "singham", "stree", "chhaava", "amaran", "kanguva", "maharaja", "aavesham",
-    "manjummel", "marco", "empuraan", "drishyam", "kaithi",
+    "coolie", "vettaiyan", "kantara", "mirzapur", "devara",
 ]
 
 TITLE_LANG_TAG_RE = re.compile(
