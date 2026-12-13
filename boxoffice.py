@@ -6,247 +6,256 @@ import os
 import base64
 import re
 import random
+import difflib
+from urllib.parse import quote
 from datetime import datetime, date, timedelta
 from zoneinfo import ZoneInfo
 from collections import defaultdict
 from tqdm import tqdm
-from tqdm.asyncio import tqdm_asyncio
 import xml.etree.ElementTree as ET
 from bs4 import BeautifulSoup
 
 print("📦 Imports loaded successfully")
 
-# ================= DEPENDENCY CHECK =================
-try:
-    import bs4
-except ImportError:
-    print("❌ BeautifulSoup not installed. Run: pip install beautifulsoup4")
-    exit(1)
-
 # ================= CONFIGURATION =================
-MOVIES = [
-    {
-    "name": "Jailer 2",
-    "fstIds": [4865, 4871],
-    "tgvIds": [
-      "265ef9a2-647f-44b3-8052-ed81cec72615",
-      "0e471a49-b50a-47c0-a8a3-12e7dc60526f"
-    ],
-    "gscId": "6484",
-    "dateStart": "2026-10-15",
-    "dateEnd": "2026-10-18"
-  },
-  {
-    "name": "The Paradise",
-    "fstIds": [],
-    "tgvIds": [
-      "c7e8aac8-ba5d-477e-8ef5-8091d0af0329",
-      "61c93cbd-4679-4f14-b9cd-bd01bda6c603"
-    ],
-    "gscId": "",
-    "dateStart": "2026-09-24",
-    "dateEnd": "2026-09-28"
-  },
-  {
-    "name": "Avengers Endgame Encore",
-    "fstIds": [
-      4855,
-      4856,
-      4837
-    ],
-    "tgvIds": [
-      "f3f5b5d7-f524-49c7-9322-396b9ed3cb28",
-      "31ee5251-95f8-476b-85ed-e9e07ea6babb",
-      "374cf0d4-704b-4bc5-80e9-5087001ffade"
-    ],
-    "gscIds": [
-      6413,
-      6409,
-      6412,
-      6360
-    ],
-    "dateStart": "2026-09-24",
-    "dateEnd": "2026-09-28"
-  },
-  {
-    "name": "Mandaadi",
-    "fstIds": [
-      4820
-    ],
-    "tgvIds": [
-      "de62edca-a0e2-49be-8393-2f98d5a6dc6f"
-    ],
-    "gscIds": [
-      6391
-    ],
-    "dateStart": "2026-09-10",
-    "dateEnd": "2026-09-13"
-  },
-  {
-    "name": "Sardar 2",
-    "fstIds": [
-      4834,
-      4821
-    ],
-    "tgvIds": [
-      "5f3b71be-74be-4c1c-8204-152bca0031c8"
-    ],
-    "gscIds": [
-      6390
-    ],
-    "dateStart": "2026-09-10",
-    "dateEnd": "2026-09-13"
-  },
-  {
-    "name": "Mirzapur The Movie",
-    "fstIds": [],
-    "tgvIds": [
-      "d2b1106f-86e0-44d5-94f8-699635ad95df"
-    ],
-    "gscIds": [
-      6377
-    ],
-    "dateStart": "2026-09-10",
-    "dateEnd": "2026-09-13"
-  },
-  {
-    "name": "Haiwaan",
-    "fstIds": [
-      4833
-    ],
-    "tgvIds": [
-      "6127fd32-6613-4ecd-98f8-3b3a2763d7c5"
-    ],
-    "gscIds": [
-      6407
-    ],
-    "dateStart": "2026-09-11",
-    "dateEnd": "2026-09-13"
-  },
-  {
-    "name": "Spiderman Brand New Day",
-    "fstIds": [
-      4742,
-      4759,
-      4761
-    ],
-    "tgvIds": [
-      "8f555398-29fb-4a15-b3a3-f8d31be3377c"
-    ],
-    "gscIds": [
-      5099
-    ],
-    "dateStart": "2026-08-11",
-    "dateEnd": "2026-08-17"
-  },
-  {
-    "name": "Toxic",
-    "fstIds": [
-      4801,
-      4816
-    ],
-    "tgvIds": [
-      "24f5cd6d-54e5-4bf9-8721-62d654d1ed40",
-      "eaf15870-c2a3-47cf-8ef7-0b7ac58a25b8",
-      "49b61681-6091-468a-ac63-316c4065afec"
-    ],
-    "gscIds": [],
-    "dateStart": "2026-08-26",
-    "dateEnd": "2026-08-31"
-  },
-  {
-    "name": "Vishwanath And Sons",
-    "fstIds": [
-      4784
-    ],
-    "tgvIds": [
-      "1d9a5797-900a-4e32-8615-779f3c7b8bdc"
-    ],
-    "gscIds": [
-      6315
-    ],
-    "dateStart": "2026-08-14",
-    "dateEnd": "2026-08-17"
-  }
-]
-
-CONCURRENCY_SHOWTIMES = 5
-CONCURRENCY_SEATMAPS = 10
-
 GITHUB_TOKEN = os.getenv("GH_PAT")
 if not GITHUB_TOKEN:
     raise EnvironmentError("Environment variable GH_PAT is not set")
 
-REPO_OWNER = "text2027mail"
-REPO_NAME = "malaysiabo2026"
+REPO_OWNER = os.getenv("REPO_OWNER", "text2027mail")
+REPO_NAME = os.getenv("REPO_NAME", "malaysiabo2026")
+
+CONCURRENCY_SHOWTIMES = int(os.getenv("CONCURRENCY_SHOWTIMES", "6"))
+CONCURRENCY_SEATMAPS = int(os.getenv("CONCURRENCY_SEATMAPS", "12"))
+REQUEST_TIMEOUT = int(os.getenv("REQUEST_TIMEOUT", "12"))
+MAX_RETRIES = int(os.getenv("MAX_RETRIES", "2"))
+DAYS_AHEAD = int(os.getenv("DAYS_AHEAD", "0"))
+TARGET_DATE_OVERRIDE = os.getenv("TARGET_DATE", "").strip()
+
+# Optional manual pin/override list (merged on top of auto-discovered Indian movies)
+EXTRA_MOVIES = []
+
+# Titles to ignore even if fuzzy matching flags them
+EXCLUDE_TITLES = {
+    "avengers endgame encore",
+    "avengers doomsday",
+    "spiderman brand new day",
+    "spider man brand new day",
+}
+
+# ================= INDIAN MOVIE AUTO-DETECTION RULES =================
+INDIAN_LANGUAGES = {
+    "tamil": "Tamil",
+    "tam": "Tamil",
+    "ta": "Tamil",
+    "hindi": "Hindi",
+    "hin": "Hindi",
+    "hi": "Hindi",
+    "telugu": "Telugu",
+    "tel": "Telugu",
+    "te": "Telugu",
+    "malayalam": "Malayalam",
+    "mly": "Malayalam",
+    "ml": "Malayalam",
+    "kannada": "Kannada",
+    "kan": "Kannada",
+    "kn": "Kannada",
+    "punjabi": "Punjabi",
+    "panjabi": "Punjabi",
+    "pun": "Punjabi",
+    "marathi": "Marathi",
+    "bengali": "Bengali",
+    "bangla": "Bengali",
+    "gujarati": "Gujarati",
+    "bhojpuri": "Bhojpuri",
+    "tulu": "Tulu",
+    "konkani": "Konkani",
+    "odia": "Odia",
+    "oriya": "Odia",
+    "assamese": "Assamese",
+}
+
+# Note: In GSC API, Language="IND" stands for Indonesian, NOT Indian!
+NON_INDIAN_LANGUAGES = {
+    "malay", "bahasa melayu", "bahasa malaysia", "bm", "melayu",
+    "english", "eng", "cantonese", "can", "mandarin", "man", "chinese", "chi",
+    "hokkien", "teo", "japanese", "jpn", "korean", "kor", "thai", "tha",
+    "indonesian", "ind", "indo", "indonesia", "vietnamese", "tagalog", "filipino",
+    "arabic", "french", "frn", "spanish",
+}
+
+INDIAN_TITLE_HINTS = [
+    "jailer", "sardar", "pushpa", "kgf", "kalki", "salaar", "leo", "vikram",
+    "coolie", "vettaiyan", "kantara", "mirzapur", "devara", "mandaadi",
+    "haiwaan", "vishwanath", "toxic", "ramayana", "annamalai", "annaamalai",
+    "rajakkal", "bhaarath", "maatrubhumi", "udhiram", "kadhal", "eetha",
+    "arivu", "aavi", "kutty", "gunmaaster", "yeh prem", "indian 2", "indian 3",
+    "thug life", "good bad ugly", "vidaamuyarchi", "jana nayagan", "baahubali",
+    "singham", "stree", "chhaava", "amaran", "kanguva", "maharaja", "aavesham",
+    "manjummel", "marco", "empuraan", "drishyam", "kaithi",
+]
+
+TITLE_LANG_TAG_RE = re.compile(
+    r"[\(\[\-\|]\s*(tamil|hindi|telugu|malayalam|kannada|punjabi|marathi|bengali|tam|hin|tel|mly)\b[^\)\]]*[\)\]]?",
+    re.IGNORECASE,
+)
+
+FORMAT_TOKENS_RE = re.compile(
+    r"\b(imax|4dx|d-?box|dolby\s*atmos|atmos|onyx|indulge|deluxe|beanie|2d|3d|4k|re-?run|infinity\s*vision|screenx|perdana|classic|flexound)\b",
+    re.IGNORECASE,
+)
+
+
+def normalize_language(raw_lang: str, title: str = "") -> str:
+    """Normalize cinema language code/string and extract inline language tags from title."""
+    candidates = []
+    if raw_lang:
+        candidates.extend(re.split(r"[,/|&]+", str(raw_lang)))
+
+    for m in TITLE_LANG_TAG_RE.finditer(title or ""):
+        candidates.append(m.group(1))
+
+    for pm in re.finditer(r"\(([^)]+)\)|\[([^\]]+)\]", title or ""):
+        inner = (pm.group(1) or pm.group(2) or "").strip()
+        if inner:
+            candidates.extend(re.split(r"[,/|&]+", inner))
+
+    for cand in candidates:
+        token = re.sub(r"[^a-z]", "", cand.strip().lower())
+        if not token:
+            continue
+        if token in ("malay", "bahasamelayu", "bahasamalaysia", "bm", "melayu"):
+            return "Malay"
+        if token in ("ind", "indo", "indonesian", "indonesia"):
+            return "Indonesian"
+        if token in INDIAN_LANGUAGES:
+            return INDIAN_LANGUAGES[token]
+        if token in NON_INDIAN_LANGUAGES:
+            return cand.strip().title()
+
+    combined = f"{raw_lang or ''} {title or ''}".lower()
+    for key, canonical in INDIAN_LANGUAGES.items():
+        if len(key) >= 4 and re.search(rf"\b{re.escape(key)}\b", combined):
+            return canonical
+
+    cleaned = (raw_lang or "").strip()
+    return cleaned if cleaned else "Unknown"
+
+
+def normalize_title_key(title: str) -> str:
+    """Strip age ratings, format, language tags, punctuation, and noise to match across FST/TGV/GSC."""
+    t = (title or "").lower()
+    t = re.sub(r"\s+(?:13|16|18|p12|p13|u|18sg|18pl)\s*$", "", t, flags=re.IGNORECASE)
+    t = TITLE_LANG_TAG_RE.sub(" ", t)
+    t = re.sub(r"\([^)]*\)|\[[^\]]*\]", " ", t)
+    t = FORMAT_TOKENS_RE.sub(" ", t)
+    t = re.sub(r"\b(encore|dubbed|sub|subtitled|my|malaysia|the movie|rerun)\b", " ", t)
+    t = re.sub(r"[^a-z0-9\s]", " ", t)
+    t = re.sub(r"\s+(?:13|16|18|p12|p13|u)\s*$", "", t)
+    t = re.sub(r"\s+", " ", t).strip()
+    return t
+
+
+def clean_display_title(title: str) -> str:
+    t = re.sub(r"\s+", " ", (title or "")).strip()
+    t = re.sub(r"\s+(?:13|16|18|P12|P13|U)$", "", t, flags=re.IGNORECASE).strip()
+    t = TITLE_LANG_TAG_RE.sub("", t).strip(" -|/")
+    return t or "Unknown"
+
+
+def is_indian_movie(title: str, raw_language: str = "", chain: str = "") -> tuple[bool, str, str]:
+    """Classify whether a Malaysian cinema listing is an Indian movie."""
+    title_norm = normalize_title_key(title)
+    if not title_norm or title_norm in EXCLUDE_TITLES:
+        return False, normalize_language(raw_language, title), "excluded"
+
+    lang = normalize_language(raw_language, title)
+
+    if lang in set(INDIAN_LANGUAGES.values()):
+        return True, lang, f"language:{lang}"
+
+    if lang.lower() in NON_INDIAN_LANGUAGES:
+        if TITLE_LANG_TAG_RE.search(title or ""):
+            extracted = normalize_language("", title)
+            if extracted in set(INDIAN_LANGUAGES.values()):
+                return True, extracted, f"title_lang_tag:{extracted}"
+        return False, lang, f"non_indian_language:{lang}"
+
+    for hint in INDIAN_TITLE_HINTS:
+        if re.search(rf"\b{re.escape(hint)}\b", title_norm):
+            return True, lang if lang != "Unknown" else "Indian", f"title_hint:{hint}"
+
+    return False, lang, "not_matched"
+
 
 # ================= HELPERS =================
 def to_fst_date(d: date) -> str:
     return d.strftime("%d-%m-%Y")
 
+
 def to_tgv_date(d: date) -> str:
     return d.strftime("%Y-%m-%d")
+
 
 def to_gsc_date(d: date) -> str:
     return d.strftime("%Y-%m-%d")
 
-def get_random_user_agent():
+
+def get_random_user_agent() -> str:
     uas = [
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15",
-        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15",
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
     ]
     return random.choice(uas)
 
-def get_gsc_ids(movie):
-    """
-    Return normalized GSC parent IDs.
 
-    Preferred config:
-        "gscIds": [6413, 6409, 6412, 6360]
-
-    Backward-compatible configs also supported:
-        "gscId": 6413
-        "gscId": "6413"
-        "gscId": "6413, 6409, 6412, 6360"
-        "gscIds": "6413, 6409"
-    """
+def get_gsc_ids(movie: dict) -> list[str]:
     raw_ids = movie.get("gscIds")
-
     if raw_ids is None:
         raw_ids = movie.get("gscId")
-
     if raw_ids is None:
         return []
-
     if isinstance(raw_ids, (str, int)):
         raw_ids = [raw_ids]
 
     normalized = []
     seen = set()
-
     for value in raw_ids:
         if value is None:
             continue
-
-        parts = str(value).split(",")
-
-        for part in parts:
+        for part in str(value).split(","):
             gsc_id = part.strip()
-
-            if not gsc_id or gsc_id in seen:
-                continue
-
-            seen.add(gsc_id)
-            normalized.append(gsc_id)
-
+            if gsc_id and gsc_id not in seen:
+                seen.add(gsc_id)
+                normalized.append(gsc_id)
     return normalized
 
+
+async def request_with_retry(session: aiohttp.ClientSession, method: str, url: str, **kwargs):
+    kwargs.setdefault("timeout", aiohttp.ClientTimeout(total=REQUEST_TIMEOUT))
+    last_err = None
+    for attempt in range(MAX_RETRIES + 1):
+        try:
+            async with session.request(method, url, **kwargs) as resp:
+                text = await resp.text()
+                if resp.status in (429, 500, 502, 503, 504) and attempt < MAX_RETRIES:
+                    last_err = f"HTTP {resp.status}"
+                    await asyncio.sleep((0.4 * (2 ** attempt)) + random.uniform(0.05, 0.25))
+                    continue
+                return resp.status, text
+        except Exception as e:
+            last_err = str(e)
+            if attempt < MAX_RETRIES:
+                await asyncio.sleep((0.35 * (2 ** attempt)) + random.uniform(0.05, 0.25))
+    return None, last_err
+
+
 # ================= GITHUB HELPERS =================
-def github_get_file(path):
+def github_get_file(path: str):
     url = f"https://api.github.com/repos/{REPO_OWNER}/{REPO_NAME}/contents/{path}"
     headers = {"Authorization": f"token {GITHUB_TOKEN}"}
-    resp = requests.get(url, headers=headers)
+    resp = requests.get(url, headers=headers, timeout=20)
     if resp.status_code == 200:
         data = resp.json()
         content = base64.b64decode(data["content"]).decode("utf-8")
@@ -256,7 +265,8 @@ def github_get_file(path):
     else:
         raise Exception(f"GitHub GET error {resp.status_code}: {resp.text}")
 
-def github_put_file(path, content, sha=None):
+
+def github_put_file(path: str, content: str, sha=None):
     url = f"https://api.github.com/repos/{REPO_OWNER}/{REPO_NAME}/contents/{path}"
     headers = {"Authorization": f"token {GITHUB_TOKEN}"}
     payload = {
@@ -264,14 +274,15 @@ def github_put_file(path, content, sha=None):
         "content": base64.b64encode(content.encode("utf-8")).decode("utf-8"),
         "sha": sha,
     }
-    resp = requests.put(url, headers=headers, json=payload)
+    resp = requests.put(url, headers=headers, json=payload, timeout=25)
     if resp.status_code in (200, 201):
         return True
     else:
         raise Exception(f"GitHub PUT error {resp.status_code}: {resp.text}")
 
-# ================= LOAD / SAVE DATA =================
-def load_boxoffice_file(date_obj):
+
+# ================= LOAD / SAVE DATA (EXACT SCHEMA PRESERVED) =================
+def load_boxoffice_file(date_obj: date):
     year = date_obj.strftime("%Y")
     filename = date_obj.strftime("%d-%m.json")
     path = f"my-boxoffice/{year}/{filename}"
@@ -284,7 +295,7 @@ def load_boxoffice_file(date_obj):
             show_dicts = []
             for arr in data["shows"]:
                 if len(arr) >= 15:
-                    d = {
+                    show_dicts.append({
                         "showtime_id": arr[0],
                         "date": arr[1],
                         "chain": arr[2],
@@ -300,14 +311,14 @@ def load_boxoffice_file(date_obj):
                         "occupancy": arr[12],
                         "adultTicketPrice": arr[13],
                         "grossRevenueMYR": arr[14],
-                    }
-                    show_dicts.append(d)
+                    })
             return show_dicts
     except Exception as e:
         print(f"⚠️ Failed to parse boxoffice file {path}: {e}")
     return []
 
-def save_boxoffice_file(date_obj, shows_dict, error_shows=None):
+
+def save_boxoffice_file(date_obj: date, shows_dict: list, error_shows=None):
     if not shows_dict:
         print(f"No shows for {date_obj}, skipping boxoffice file.")
         return
@@ -321,29 +332,30 @@ def save_boxoffice_file(date_obj, shows_dict, error_shows=None):
             seen.add(sid)
             unique.append(s)
 
-    # Build compact list
+    # Build compact 15-field list (normalized missing defaults)
     compact = []
     for s in unique:
         compact.append([
-            s.get("showtime_id"),
-            s.get("date"),
-            s.get("chain", "Unknown"),
-            s.get("movie_title", "Unknown"),
-            s.get("movie_id", ""),
-            s.get("theatre", "Unknown"),
-            s.get("city", ""),
-            s.get("state", ""),
-            s.get("format", "Standard"),
-            s.get("language", "Unknown"),
-            s.get("totalSeatSold", 0),
-            s.get("totalSeatCount", 0),
-            s.get("occupancy", 0.0),
-            s.get("adultTicketPrice", 0.0),
-            s.get("grossRevenueMYR", 0.0),
+            str(s.get("showtime_id") or ""),
+            str(s.get("date") or to_tgv_date(date_obj)),
+            str(s.get("chain") or "Unknown"),
+            str(s.get("movie_title") or "Unknown"),
+            str(s.get("movie_id") or ""),
+            str(s.get("theatre") or "Unknown"),
+            str(s.get("city") or ""),
+            str(s.get("state") or ""),
+            str(s.get("format") or "Standard"),
+            str(s.get("language") or "Unknown"),
+            int(s.get("totalSeatSold") or 0),
+            int(s.get("totalSeatCount") or 0),
+            round(float(s.get("occupancy") or 0.0), 2),
+            round(float(s.get("adultTicketPrice") or 0.0), 2),
+            round(float(s.get("grossRevenueMYR") or 0.0), 2),
         ])
 
-    # Summary by movie
+    # Summary by unified movie_title (combines FST + TGV + GSC per movie)
     movie_summary = defaultdict(lambda: {
+        "movie_id": "",
         "shows": 0,
         "tickets": 0,
         "seats": 0,
@@ -353,22 +365,23 @@ def save_boxoffice_file(date_obj, shows_dict, error_shows=None):
     for s in unique:
         if "error" in s:
             continue
-        movie_id = s.get("movie_id")
-        movie_title = s.get("movie_title", "Unknown")
-        key = (movie_id, movie_title)
-        summary = movie_summary[key]
+        movie_id = str(s.get("movie_id") or "")
+        movie_title = str(s.get("movie_title") or "Unknown")
+        summary = movie_summary[movie_title]
+        if not summary["movie_id"] and movie_id:
+            summary["movie_id"] = movie_id
         summary["shows"] += 1
-        summary["tickets"] += s.get("totalSeatSold", 0)
-        summary["seats"] += s.get("totalSeatCount", 0)
-        summary["gross"] += s.get("grossRevenueMYR", 0.0)
-        summary["occupancy_sum"] += s.get("occupancy", 0.0)
+        summary["tickets"] += int(s.get("totalSeatSold") or 0)
+        summary["seats"] += int(s.get("totalSeatCount") or 0)
+        summary["gross"] += float(s.get("grossRevenueMYR") or 0.0)
+        summary["occupancy_sum"] += float(s.get("occupancy") or 0.0)
 
     summary_list = []
-    for (movie_id, movie_title), data in sorted(movie_summary.items(), key=lambda x: x[1]["gross"], reverse=True):
+    for movie_title, data in sorted(movie_summary.items(), key=lambda x: x[1]["gross"], reverse=True):
         occupancy_avg = round(data["occupancy_sum"] / data["shows"], 2) if data["shows"] else 0.0
         summary_list.append([
             movie_title,
-            movie_id,
+            data["movie_id"],
             data["shows"],
             round(data["gross"], 2),
             occupancy_avg,
@@ -378,7 +391,7 @@ def save_boxoffice_file(date_obj, shows_dict, error_shows=None):
 
     output = {
         "shows": compact,
-        "summary": summary_list
+        "summary": summary_list,
     }
 
     year = date_obj.strftime("%Y")
@@ -387,13 +400,13 @@ def save_boxoffice_file(date_obj, shows_dict, error_shows=None):
     filename = date_obj.strftime("%d-%m.json")
     path = f"{base_path}/{filename}"
     _, sha = github_get_file(path)
-    github_put_file(path, json.dumps(output, separators=(',', ':')), sha)
+    github_put_file(path, json.dumps(output, separators=(",", ":")), sha)
 
     error_path = f"{base_path}/{date_obj.strftime('%d-%m')}_errors.json"
     _, sha = github_get_file(error_path)
     error_payload = {
         "last_updated": datetime.now(ZoneInfo("Asia/Kuala_Lumpur")).strftime("%Y-%m-%d %I:%M:%S %p"),
-        "errors": error_shows if error_shows else []
+        "errors": error_shows if error_shows else [],
     }
     github_put_file(error_path, json.dumps(error_payload, indent=2, ensure_ascii=False), sha)
 
@@ -416,10 +429,10 @@ def save_boxoffice_file(date_obj, shows_dict, error_shows=None):
     for s in unique:
         if "error" in s:
             continue
-        total_gross += s.get("grossRevenueMYR", 0.0)
+        total_gross += float(s.get("grossRevenueMYR") or 0.0)
         total_shows += 1
-        total_sold += s.get("totalSeatSold", 0)
-        total_capacity += s.get("totalSeatCount", 0)
+        total_sold += int(s.get("totalSeatSold") or 0)
+        total_capacity += int(s.get("totalSeatCount") or 0)
         venues.add(s.get("theatre"))
 
     avg_occupancy = round((total_sold / total_capacity) * 100, 2) if total_capacity else 0.0
@@ -434,94 +447,462 @@ def save_boxoffice_file(date_obj, shows_dict, error_shows=None):
     existing_logs.append(log_entry)
     github_put_file(logs_path, json.dumps(existing_logs, indent=2, ensure_ascii=False), sha)
 
-    print(f"💾 Saved/updated all files for {date_obj} in {REPO_OWNER}/{REPO_NAME}")
+    print(f"💾 Saved/updated {path} ({len(compact)} shows, {len(summary_list)} movies) in {REPO_OWNER}/{REPO_NAME}")
+
+
+# ================= AUTO-DISCOVERY ACROSS MALAYSIA CHAINS =================
+async def discover_fst_movies(session: aiohttp.ClientSession, target_date: date) -> list[dict]:
+    """
+    Discover Indian movies currently active on FST (fst.com.my):
+    1. Parse <select id="selectMovie"> tokens + labels
+    2. Filter Indian titles first
+    3. Resolve numeric MovieId via CinemaView (Result.cinemasByMovie) -> GetShowTimesQuikBook -> Movie page
+    """
+    discovered = []
+    status, html = await request_with_retry(
+        session,
+        "GET",
+        "https://fst.com.my/",
+        headers={"User-Agent": get_random_user_agent(), "Accept": "text/html,*/*"},
+    )
+    if status != 200 or not html:
+        print("  ⚠️ FST Discovery failed to load homepage")
+        return discovered
+
+    soup = BeautifulSoup(html, "html.parser")
+    select_el = soup.find("select", id="selectMovie")
+    if not select_el:
+        print("  ⚠️ FST Discovery: #selectMovie not found")
+        return discovered
+
+    candidates = []
+    for opt in select_el.find_all("option"):
+        token = (opt.get("value") or "").strip()
+        raw_title = opt.get_text(" ", strip=True)
+        if not token or not raw_title or token.lower().startswith("select"):
+            continue
+        is_ind, norm_lang, _ = is_indian_movie(raw_title, "", "FST")
+        if is_ind:
+            candidates.append((token, raw_title, norm_lang))
+
+    fst_dates = [to_fst_date(target_date), to_fst_date(target_date + timedelta(days=1))]
+
+    async def resolve_numeric_id(token: str, raw_title: str, norm_lang: str):
+        ajax_headers = {
+            "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+            "X-Requested-With": "XMLHttpRequest",
+            "Referer": "https://fst.com.my/",
+            "User-Agent": get_random_user_agent(),
+        }
+        st_cin, cin_text = await request_with_retry(
+            session,
+            "POST",
+            "https://fst.com.my/Cinemas/CinemaView",
+            data={"id": token},
+            headers=ajax_headers,
+        )
+        if st_cin != 200 or not cin_text:
+            return None
+        try:
+            cinemas = ((json.loads(cin_text).get("Result") or {}).get("cinemasByMovie")) or []
+        except Exception:
+            return None
+
+        for cin in cinemas[:3]:
+            cid = cin.get("Id")
+            if cid is None:
+                continue
+            for d_str in fst_dates:
+                st_qb, qb_text = await request_with_retry(
+                    session,
+                    "POST",
+                    "https://fst.com.my/Movies/GetShowTimesQuikBook",
+                    data={"movieId": token, "cinemaId": str(cid), "showDate": d_str},
+                    headers=ajax_headers,
+                )
+                if st_qb != 200 or not qb_text:
+                    continue
+                try:
+                    shows_qb = json.loads(qb_text).get("Result") or []
+                except Exception:
+                    shows_qb = []
+                if not shows_qb:
+                    continue
+                chosen = next((s for s in shows_qb if s.get("OnlineOn")), shows_qb[0])
+                sid = chosen.get("Id")
+                if not sid:
+                    continue
+                url = (
+                    f"https://fst.com.my/Movies/Movie/{quote(token, safe='')}"
+                    f"?caller=l&c={quote(str(cid), safe='')}&s={quote(str(sid), safe='')}&d={quote(d_str, safe='')}"
+                )
+                st, page = await request_with_retry(
+                    session,
+                    "GET",
+                    url,
+                    headers={"User-Agent": get_random_user_agent(), "Accept": "text/html,*/*"},
+                )
+                if st == 200 and page:
+                    m = re.search(r"MovieId\s*:\s*['\"](\d+)['\"]", page)
+                    if m:
+                        return {
+                            "chain": "FST",
+                            "id": int(m.group(1)),
+                            "title": clean_display_title(raw_title),
+                            "raw_language": norm_lang,
+                        }
+        return None
+
+    resolved = await asyncio.gather(
+        *[resolve_numeric_id(tok, rt, nl) for tok, rt, nl in candidates],
+        return_exceptions=True,
+    )
+    for item in resolved:
+        if isinstance(item, dict):
+            discovered.append(item)
+
+    print(f"  🔎 FST Discovery: resolved {len(discovered)} Indian ID(s) from {len(candidates)} candidate(s)")
+    return discovered
+
+
+async def discover_tgv_movies(session: aiohttp.ClientSession) -> list[dict]:
+    """Fetch TGV live movie list via /api/movies/v1/movielist/nowselling & movielist-special."""
+    discovered = []
+    seen_ids = set()
+    headers = {"User-Agent": get_random_user_agent(), "Accept": "application/json"}
+
+    for list_key in ("nowselling", "movielist-special"):
+        url = f"https://api.tgv.com.my/api/movies/v1/movielist/{list_key}"
+        status, text = await request_with_retry(session, "GET", url, headers=headers)
+        if status != 200 or not text:
+            continue
+        try:
+            data = json.loads(text)
+            movies = (data.get("results") or {}).get("movies") or []
+        except Exception:
+            continue
+
+        for item in movies:
+            recid = item.get("recid")
+            name = item.get("name") or ""
+            lang = ((item.get("extdata") or {}).get("movieinfo") or {}).get("lang") or ""
+            if recid and name and str(recid) not in seen_ids:
+                seen_ids.add(str(recid))
+                discovered.append({
+                    "chain": "TGV",
+                    "id": str(recid),
+                    "title": clean_display_title(name),
+                    "raw_language": str(lang),
+                })
+
+    print(f"  🔎 TGV Discovery: found {len(discovered)} active listings")
+    return discovered
+
+
+async def discover_gsc_movies(session: aiohttp.ClientSession, date_obj: date) -> list[dict]:
+    """Fetch GSC live movie list via /GSC/epay/GetMovieList?oprndate=YYYY-MM-DD."""
+    discovered = []
+    seen_ids = set()
+    date_str = to_gsc_date(date_obj)
+    url = f"https://epaymentapi.gsc.com.my/GSC/epay/GetMovieList?oprndate={date_str}"
+
+    status, text = await request_with_retry(
+        session,
+        "GET",
+        url,
+        headers={"User-Agent": get_random_user_agent(), "Accept": "application/json"},
+    )
+    if status != 200 or not text:
+        print(f"  ⚠️ GSC Discovery HTTP {status}")
+        return discovered
+
+    try:
+        data = json.loads(text)
+        now_showing = ((data.get("Response") or {}).get("Body") or {}).get("NowShowing") or []
+    except Exception:
+        return discovered
+
+    for item in now_showing:
+        pid = item.get("ParentCode")
+        title = item.get("Title") or ""
+        lang = item.get("Language") or ""
+        if pid and title and str(pid) not in seen_ids:
+            seen_ids.add(str(pid))
+            discovered.append({
+                "chain": "GSC",
+                "id": str(pid).strip(),
+                "title": clean_display_title(title),
+                "raw_language": str(lang),
+            })
+
+    print(f"  🔎 GSC Discovery: found {len(discovered)} active listings")
+    return discovered
+
+
+async def discover_indian_movies_across_malaysia(target_date: date) -> list[dict]:
+    """
+    Auto-detect ALL Indian movies playing across Malaysia (FST + TGV + GSC)
+    and merge cross-chain IDs by normalized title & compatible language.
+    """
+    print("\n🇮🇳 Auto-detecting Indian movies across Malaysia (FST + TGV + GSC)...")
+    async with aiohttp.ClientSession() as session:
+        fst_list, tgv_list, gsc_list = await asyncio.gather(
+            discover_fst_movies(session, target_date),
+            discover_tgv_movies(session),
+            discover_gsc_movies(session, target_date),
+            return_exceptions=True,
+        )
+
+    all_listings = []
+    for res in (fst_list, tgv_list, gsc_list):
+        if isinstance(res, list):
+            all_listings.extend(res)
+
+    def phonetic_compact(s: str) -> str:
+        return re.sub(r"([a-z])\1+", r"\1", s.replace(" ", ""))
+
+    clusters: list[dict] = []
+    for item in all_listings:
+        key = normalize_title_key(item["title"])
+        if not key or key in EXCLUDE_TITLES:
+            continue
+
+        is_ind, norm_lang, reason = is_indian_movie(item["title"], item["raw_language"], item["chain"])
+
+        matched_cluster = None
+        for c in clusters:
+            lang_compatible = (
+                c["primary_lang"] == norm_lang
+                or norm_lang in ("Unknown", "Indian")
+                or c["primary_lang"] in ("Unknown", "Indian")
+            )
+            if not lang_compatible:
+                continue
+            if c["key"] == key or phonetic_compact(c["key"]) == phonetic_compact(key):
+                matched_cluster = c
+                break
+            ratio = max(
+                difflib.SequenceMatcher(None, c["key"], key).ratio(),
+                difflib.SequenceMatcher(None, phonetic_compact(c["key"]), phonetic_compact(key)).ratio(),
+            )
+            if ratio >= 0.86:
+                matched_cluster = c
+                break
+
+        if not matched_cluster:
+            matched_cluster = {
+                "key": key,
+                "name": item["title"],
+                "primary_lang": norm_lang,
+                "fstIds": [],
+                "tgvIds": [],
+                "gscIds": [],
+                "languages": set(),
+                "reasons": set(),
+                "is_indian": False,
+                "explicit_non_indian": False,
+            }
+            clusters.append(matched_cluster)
+
+        if len(item["title"]) > len(matched_cluster["name"]) and "(" not in item["title"]:
+            matched_cluster["name"] = item["title"]
+
+        if norm_lang and norm_lang != "Unknown":
+            matched_cluster["languages"].add(norm_lang)
+        if is_ind:
+            matched_cluster["is_indian"] = True
+            matched_cluster["reasons"].add(reason)
+        elif reason.startswith("non_indian_language"):
+            matched_cluster["explicit_non_indian"] = True
+
+        if item["chain"] == "FST" and item["id"] not in matched_cluster["fstIds"]:
+            matched_cluster["fstIds"].append(item["id"])
+        elif item["chain"] == "TGV" and item["id"] not in matched_cluster["tgvIds"]:
+            matched_cluster["tgvIds"].append(item["id"])
+        elif item["chain"] == "GSC" and item["id"] not in matched_cluster["gscIds"]:
+            matched_cluster["gscIds"].append(item["id"])
+
+    valid_clusters = []
+    for c in clusters:
+        if not c["is_indian"]:
+            continue
+        indian_langs = [l for l in c["languages"] if l in set(INDIAN_LANGUAGES.values())]
+        if c["explicit_non_indian"] and not indian_langs:
+            continue
+        valid_clusters.append((c, indian_langs))
+
+    key_counts = defaultdict(int)
+    for c, _ in valid_clusters:
+        key_counts[c["key"]] += 1
+
+    indian_movies = []
+    date_end = target_date + timedelta(days=max(0, DAYS_AHEAD))
+    for c, indian_langs in valid_clusters:
+        primary_lang = indian_langs[0] if indian_langs else (next(iter(c["languages"]), "Indian"))
+        display_name = c["name"]
+        if (
+            key_counts[c["key"]] > 1
+            and primary_lang not in ("Indian", "Unknown")
+            and primary_lang.lower() not in display_name.lower()
+        ):
+            display_name = f"{display_name} ({primary_lang})"
+        indian_movies.append({
+            "name": display_name,
+            "fstIds": c["fstIds"],
+            "tgvIds": c["tgvIds"],
+            "gscIds": c["gscIds"],
+            "language": primary_lang,
+            "dateStart": target_date.strftime("%Y-%m-%d"),
+            "dateEnd": date_end.strftime("%Y-%m-%d"),
+        })
+
+    # Merge optional EXTRA_MOVIES
+    existing_keys = {normalize_title_key(m["name"]): m for m in indian_movies}
+    for extra in EXTRA_MOVIES:
+        ekey = normalize_title_key(extra.get("name", ""))
+        if ekey in existing_keys:
+            target = existing_keys[ekey]
+            for fid in extra.get("fstIds", []):
+                if fid not in target["fstIds"]:
+                    target["fstIds"].append(fid)
+            for tid in extra.get("tgvIds", []):
+                if tid not in target["tgvIds"]:
+                    target["tgvIds"].append(tid)
+            for gid in get_gsc_ids(extra):
+                if gid not in target["gscIds"]:
+                    target["gscIds"].append(gid)
+        else:
+            indian_movies.append({
+                "name": extra["name"],
+                "fstIds": list(extra.get("fstIds", [])),
+                "tgvIds": list(extra.get("tgvIds", [])),
+                "gscIds": get_gsc_ids(extra),
+                "language": extra.get("language", "Indian"),
+                "dateStart": extra.get("dateStart", target_date.strftime("%Y-%m-%d")),
+                "dateEnd": extra.get("dateEnd", date_end.strftime("%Y-%m-%d")),
+            })
+
+    print(f"✅ Auto-detected {len(indian_movies)} Indian movie(s) in Malaysia:")
+    for m in indian_movies:
+        print(
+            f"   • {m['name']} [{m['language']}] -> "
+            f"FST:{m['fstIds']} TGV:{len(m['tgvIds'])} GSC:{m['gscIds']}"
+        )
+    return indian_movies
+
 
 # ================= SEMAPHORES =================
 seat_sem = asyncio.Semaphore(CONCURRENCY_SEATMAPS)
 showtime_sem = asyncio.Semaphore(CONCURRENCY_SHOWTIMES)
 
-# ================= FST FETCH (using BeautifulSoup) =================
+
+# ================= FST FETCH =================
 async def get_fst_session():
-    """Create a session with a valid FST cookie."""
     session = aiohttp.ClientSession()
     try:
-        await session.get("https://fst.com.my/", headers={
-            "User-Agent": get_random_user_agent(),
-            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
-        })
+        await session.get(
+            "https://fst.com.my/",
+            headers={
+                "User-Agent": get_random_user_agent(),
+                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            },
+            timeout=aiohttp.ClientTimeout(total=REQUEST_TIMEOUT),
+        )
     except Exception:
         pass
     return session
 
-async def fetch_fst_seat(session, movie_id, cinema_id, show_id, date_str):
+
+async def fetch_fst_seat(session, movie_id, cinema_id, show_id):
     async with seat_sem:
-        try:
-            url = "https://fst.com.my/SeatLayout/GetSeatLayout"
-            data = {
-                "CinemaId": cinema_id,
-                "ShowId": show_id,
-                "MovieId": movie_id,
-                "Gender": "All"
-            }
-            headers = {
-                "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
-                "X-Requested-With": "XMLHttpRequest",
-                "Referer": "https://fst.com.my/Movies/MovieView",
-                "User-Agent": get_random_user_agent(),
-                "Accept": "*/*",
-                "Accept-Language": "en-IN,en-GB;q=0.9,en-US;q=0.8,en;q=0.7",
-            }
-            async with session.post(url, data=data, headers=headers, timeout=10) as resp:
-                if resp.status != 200:
-                    return None
-                html = await resp.text()
-                # Count seats using regex (same as V2)
-                total = len(re.findall(r'<div class="seat-icons', html))
-                booked = len(re.findall(r'class="seat-icons booked-clr', html))
-                # Extract adult price
-                price = 0.0
-                match = re.search(r'type-name="ADULT".*?ticket-price="([\d.]+)"', html, re.DOTALL)
-                if match:
-                    price = float(match.group(1))
-                else:
-                    match = re.search(r'ticket-price="([\d.]+)"', html)
-                    if match:
-                        price = float(match.group(1))
-                gross = round(price * booked, 2)
-                return {"total": total, "sold": booked, "price": price, "gross": gross}
-        except Exception as e:
-            print(f"      FST seat fetch error: {e}")
+        url = "https://fst.com.my/SeatLayout/GetSeatLayout"
+        data = {
+            "CinemaId": cinema_id,
+            "ShowId": show_id,
+            "MovieId": movie_id,
+            "Gender": "All",
+        }
+        headers = {
+            "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+            "X-Requested-With": "XMLHttpRequest",
+            "Referer": "https://fst.com.my/Movies/MovieView",
+            "User-Agent": get_random_user_agent(),
+            "Accept": "*/*",
+        }
+        status, html = await request_with_retry(session, "POST", url, data=data, headers=headers)
+        if status != 200 or not html:
             return None
 
-async def fetch_fst_showtimes(session, movie_id, cinema_id, date_str):
+        if "Online sales are closed" in html:
+            return None
+
+        # FST uses <span class="seat-icons ..."> (match both span & div)
+        total = len(re.findall(r'class="seat-icons\b', html))
+        booked = len(re.findall(r'class="seat-icons booked-clr\b', html))
+
+        price = 0.0
+        match = re.search(
+            r'ticket-price="([\d.]+)"[^>]*type-name="ADULT"|type-name="ADULT"[^>]*ticket-price="([\d.]+)"',
+            html,
+        )
+        if match:
+            price = float(match.group(1) or match.group(2))
+        else:
+            match = re.search(r'ticket-price="([\d.]+)"', html)
+            if match:
+                price = float(match.group(1))
+
+        if total == 0:
+            return None
+        return {
+            "total": total,
+            "sold": booked,
+            "price": round(price, 2),
+            "gross": round(price * booked, 2),
+        }
+
+
+async def fetch_fst_showtimes(session, movie_id, cinema_obj, date_str):
+    cinema_id = cinema_obj.get("Id")
+    cinema_name = cinema_obj.get("DisplayName") or cinema_obj.get("Name") or f"FST {cinema_id}"
+    city = cinema_obj.get("City") or ""
+    state = cinema_obj.get("State") or ""
+
     async with showtime_sem:
+        url = "https://fst.com.my/Movies/GetShowTimes"
+        payload = {"cinemaId": cinema_id, "movieId": movie_id, "showDate": date_str}
+        headers = {
+            "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+            "X-Requested-With": "XMLHttpRequest",
+            "Referer": "https://fst.com.my/Movies/MovieView",
+            "User-Agent": get_random_user_agent(),
+        }
+        status, text = await request_with_retry(session, "POST", url, data=payload, headers=headers)
+        if status != 200 or not text:
+            return []
         try:
-            url = "https://fst.com.my/Movies/GetShowTimes"
-            payload = {"cinemaId": cinema_id, "movieId": movie_id, "showDate": date_str}
-            headers = {
-                "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
-                "X-Requested-With": "XMLHttpRequest",
-                "Referer": "https://fst.com.my/Movies/MovieView",
-                "User-Agent": get_random_user_agent(),
-                "Accept": "*/*",
-            }
-            async with session.post(url, data=payload, headers=headers, timeout=10) as resp:
-                if resp.status != 200:
-                    return []
-                data = await resp.json()
-                showtimes = data.get("Result", [])
-                return [{"cinema_id": cinema_id, "show_id": st["Id"]} for st in showtimes]
-        except Exception as e:
-            print(f"      FST showtimes error: {e}")
+            showtimes = json.loads(text).get("Result", []) or []
+            return [
+                {
+                    "cinema_id": cinema_id,
+                    "cinema_name": cinema_name,
+                    "city": city,
+                    "state": state,
+                    "show_id": st["Id"],
+                    "format": st.get("ScreenType") or "Standard",
+                }
+                for st in showtimes
+            ]
+        except Exception:
             return []
 
-async def fetch_fst_for_date(date_obj, movie_ids):
+
+async def fetch_fst_for_date(date_obj: date, movie_ids: list, default_lang: str = "Unknown"):
     date_str = to_fst_date(date_obj)
     shows = []
     async with await get_fst_session() as session:
         for movie_id in movie_ids:
             print(f"    📽️ FST: Movie ID {movie_id}")
-            # Step 1: get cinemas
             url_cinemas = "https://fst.com.my/Movies/MovieView"
             payload = {"id": movie_id, "showDate": date_str}
             headers = {
@@ -529,47 +910,33 @@ async def fetch_fst_for_date(date_obj, movie_ids):
                 "X-Requested-With": "XMLHttpRequest",
                 "Referer": "https://fst.com.my/Movies/MovieView",
                 "User-Agent": get_random_user_agent(),
-                "Accept": "*/*",
             }
-            try:
-                async with session.post(url_cinemas, data=payload, headers=headers, timeout=10) as resp:
-                    if resp.status != 200:
-                        print(f"      ⚠️ Cinema fetch failed (HTTP {resp.status})")
-                        continue
-                    data = await resp.json()
-                    cinemas = data.get("Result", [])
-                    if not cinemas:
-                        print(f"      ⚠️ No cinemas found for {date_str}")
-                        continue
-                    print(f"      🏢 Found {len(cinemas)} cinemas")
-            except Exception as e:
-                print(f"      ❌ Error fetching cinemas: {e}")
+            status, text = await request_with_retry(session, "POST", url_cinemas, data=payload, headers=headers)
+            if status != 200 or not text:
+                print(f"      ⚠️ Cinema fetch failed (HTTP {status})")
                 continue
+            try:
+                cinemas = json.loads(text).get("Result", []) or []
+            except Exception:
+                continue
+            if not cinemas:
+                print(f"      ⚠️ No cinemas found for {date_str}")
+                continue
+            print(f"      🏢 Found {len(cinemas)} cinemas")
 
-            # Step 2: get showtimes per cinema
-            cinema_tasks = []
-            for cinema in cinemas:
-                cinema_tasks.append(fetch_fst_showtimes(session, movie_id, cinema["Id"], date_str))
-            showtime_results = await asyncio.gather(*cinema_tasks, return_exceptions=True)
-            all_shows = []
-            for idx, res in enumerate(showtime_results):
-                if isinstance(res, list):
-                    all_shows.extend(res)
-                    print(f"        Cinema {cinemas[idx]['Id']}: {len(res)} showtimes")
-                elif isinstance(res, Exception):
-                    print(f"        Cinema {cinemas[idx]['Id']}: error - {res}")
+            showtime_results = await asyncio.gather(
+                *[fetch_fst_showtimes(session, movie_id, c, date_str) for c in cinemas],
+                return_exceptions=True,
+            )
+            all_shows = [st for res in showtime_results if isinstance(res, list) for st in res]
             if not all_shows:
                 print(f"      ⚠️ No showtimes found for movie {movie_id}")
                 continue
             print(f"      🎬 Total showtimes: {len(all_shows)}")
 
-            # Step 3: fetch seat data
-            print(f"      💺 Fetching seat data for {len(all_shows)} shows...")
-            
-            
             seat_tasks = [
-                fetch_fst_seat(session, movie_id, show["cinema_id"], show["show_id"], date_str)
-                for show in all_shows
+                fetch_fst_seat(session, movie_id, s["cinema_id"], s["show_id"])
+                for s in all_shows
             ]
 
             async def fetch_with_index(idx, coro):
@@ -578,7 +945,7 @@ async def fetch_fst_for_date(date_obj, movie_ids):
             indexed_tasks = [fetch_with_index(i, task) for i, task in enumerate(seat_tasks)]
             seat_results = [None] * len(seat_tasks)
 
-            with tqdm(total=len(seat_tasks), desc="      Seats", leave=False) as pbar:
+            with tqdm(total=len(seat_tasks), desc="      FST Seats", leave=False) as pbar:
                 for future in asyncio.as_completed(indexed_tasks):
                     idx, result = await future
                     seat_results[idx] = result
@@ -593,11 +960,11 @@ async def fetch_fst_for_date(date_obj, movie_ids):
                         "chain": "FST",
                         "movie_title": "",
                         "movie_id": str(movie_id),
-                        "theatre": str(show["cinema_id"]),
-                        "city": "",
-                        "state": "",
-                        "format": "Standard",
-                        "language": "Unknown",
+                        "theatre": show["cinema_name"],
+                        "city": show["city"],
+                        "state": show["state"],
+                        "format": show["format"],
+                        "language": default_lang,
                         "totalSeatSold": seat_data["sold"],
                         "totalSeatCount": seat_data["total"],
                         "occupancy": round((seat_data["sold"] / seat_data["total"]) * 100, 2) if seat_data["total"] else 0.0,
@@ -606,155 +973,162 @@ async def fetch_fst_for_date(date_obj, movie_ids):
                     })
     return shows
 
+
 # ================= TGV FETCH =================
-async def fetch_tgv_sessions(session, cinemaid, movieid, date_str):
+async def fetch_tgv_sessions(session, cinema_obj, movieid, date_str):
+    cinemaid = cinema_obj["cinemaid"]
     async with showtime_sem:
+        url = "https://api.tgv.com.my/api/boxoffice/v1/moviesession_get"
+        payload = {"cinemaid": cinemaid, "businessdate": date_str, "movieid": movieid, "retrieveexpired": False}
+        headers = {
+            "Content-Type": "application/json",
+            "User-Agent": get_random_user_agent(),
+            "Accept": "application/json",
+        }
+        status, text = await request_with_retry(session, "POST", url, json=payload, headers=headers)
+        if status != 200 or not text:
+            return []
         try:
-            url = "https://api.tgv.com.my/api/boxoffice/v1/moviesession_get"
-            payload = {"cinemaid": cinemaid, "businessdate": date_str, "movieid": movieid, "retrieveexpired": False}
-            headers = {
-                "Content-Type": "application/json",
-                "User-Agent": get_random_user_agent(),
-                "Accept": "application/json",
-            }
-            async with session.post(url, json=payload, headers=headers, timeout=10) as resp:
-                if resp.status != 200:
-                    return []
-                data = await resp.json()
-                cinema_data = data["results"]["businessday"]["cinemas"][0]
-                movies = cinema_data.get("movies", [])
-                sessions = []
-                for movie in movies:
-                    for exp in movie.get("experiences", []):
-                        for s in exp.get("sessions", []):
-                            sessions.append({"cinemaid": cinemaid, "sessionid": s["sessionid"]})
-                return sessions
-        except Exception as e:
-            print(f"      TGV sessions error: {e}")
+            data = json.loads(text)
+            cinema_data = data["results"]["businessday"]["cinemas"][0]
+            raw_name = cinema_data.get("name") or str(cinemaid)
+            theatre_name = raw_name if raw_name.startswith("TGV") else f"TGV {raw_name}"
+            city_name = cinema_data.get("city") or ""
+            sessions = []
+            for movie in cinema_data.get("movies", []):
+                for exp in movie.get("experiences", []):
+                    exp_name = exp.get("experienceName") or exp.get("experienceGroup") or "Standard"
+                    for s in exp.get("sessions", []):
+                        sessions.append({
+                            "cinemaid": cinemaid,
+                            "cinema_name": theatre_name,
+                            "city": city_name,
+                            "state": cinema_obj.get("state", ""),
+                            "sessionid": s["sessionid"],
+                            "format": exp_name,
+                        })
+            return sessions
+        except Exception:
             return []
 
-async def fetch_tgv_seat(session, cinemaid, sessionid, date_str):
+
+async def fetch_tgv_seat(session, cinemaid, sessionid):
     async with seat_sem:
+        headers = {
+            "Content-Type": "application/json",
+            "User-Agent": get_random_user_agent(),
+            "Accept": "application/json",
+        }
+        url_seat = "https://api.tgv.com.my/api/boxoffice/v1/moviesession_getseatplan"
+        status, text = await request_with_retry(
+            session, "POST", url_seat, json={"cinemaid": cinemaid, "sessionid": sessionid}, headers=headers
+        )
+        if status != 200 or not text:
+            return None
         try:
-            url_seat = "https://api.tgv.com.my/api/boxoffice/v1/moviesession_getseatplan"
-            payload_seat = {"cinemaid": cinemaid, "sessionid": sessionid}
-            headers = {
-                "Content-Type": "application/json",
-                "User-Agent": get_random_user_agent(),
-                "Accept": "application/json",
-            }
-            async with session.post(url_seat, json=payload_seat, headers=headers, timeout=10) as resp:
-                if resp.status != 200:
-                    return None
-                data = await resp.json()
-                areas = data["results"]["seatlayout"]["areas"]
-
-            codes = [a["areaCategoryCode"] for a in areas if "areaCategoryCode" in a]
-            codes_str = ",".join(codes) if codes else ""
-            url_ticket = "https://api.tgv.com.my/api/boxoffice/v1/moviesession_gettickets"
-            payload_ticket = {
-                "cinemaid": cinemaid,
-                "sessionid": sessionid,
-                "areacategorycodes": codes_str,
-                "usetemplateuser": True
-            }
-            async with session.post(url_ticket, json=payload_ticket, headers=headers, timeout=10) as resp2:
-                if resp2.status != 200:
-                    payload_ticket["areacategorycodes"] = ""
-                    async with session.post(url_ticket, json=payload_ticket, headers=headers, timeout=10) as resp3:
-                        if resp3.status != 200:
-                            return None
-                        ticket_data = await resp3.json()
-                else:
-                    ticket_data = await resp2.json()
-
-                tickets = ticket_data["results"]["tickets"]
-                price_map = {}
-                for t in tickets:
-                    code = t.get("areaCategoryCode")
-                    price = t.get("priceInCents", 0) / 100.0
-                    if code and (code not in price_map or price > price_map[code]):
-                        price_map[code] = price
-
-                total_sold = 0
-                total_capacity = 0
-                gross = 0.0
-                for area in areas:
-                    code = area.get("areaCategoryCode")
-                    price = price_map.get(code, 0.0)
-                    for row in area.get("rows", []):
-                        for seat in row.get("seats", []):
-                            total_capacity += 1
-                            if seat.get("status") == 1:
-                                total_sold += 1
-                                gross += price
-
-                avg_price = gross / total_sold if total_sold else 0.0
-                return {"total": total_capacity, "sold": total_sold, "price": avg_price, "gross": round(gross, 2)}
-        except Exception as e:
-            print(f"      TGV seat fetch error: {e}")
+            areas = json.loads(text)["results"]["seatlayout"]["areas"]
+        except Exception:
             return None
 
-async def fetch_tgv_for_date(date_obj, movie_ids):
+        codes = [a["areaCategoryCode"] for a in areas if "areaCategoryCode" in a]
+        url_ticket = "https://api.tgv.com.my/api/boxoffice/v1/moviesession_gettickets"
+        payload_ticket = {
+            "cinemaid": cinemaid,
+            "sessionid": sessionid,
+            "areacategorycodes": ",".join(codes) if codes else "",
+            "usetemplateuser": True,
+        }
+        status2, text2 = await request_with_retry(session, "POST", url_ticket, json=payload_ticket, headers=headers)
+        if status2 != 200 or not text2:
+            payload_ticket["areacategorycodes"] = ""
+            status2, text2 = await request_with_retry(session, "POST", url_ticket, json=payload_ticket, headers=headers)
+            if status2 != 200 or not text2:
+                return None
+
+        try:
+            tickets = json.loads(text2)["results"]["tickets"]
+            price_map = {}
+            for t in tickets:
+                code = t.get("areaCategoryCode")
+                price = t.get("priceInCents", 0) / 100.0
+                if code and (code not in price_map or price > price_map[code]):
+                    price_map[code] = price
+
+            total_sold = 0
+            total_capacity = 0
+            gross = 0.0
+            for area in areas:
+                code = area.get("areaCategoryCode")
+                price = price_map.get(code, 0.0)
+                for row in area.get("rows", []):
+                    for seat in row.get("seats", []):
+                        total_capacity += 1
+                        if seat.get("status") == 1:
+                            total_sold += 1
+                            gross += price
+
+            fallback_price = next(iter(price_map.values()), 0.0)
+            avg_price = round(gross / total_sold, 2) if total_sold else round(fallback_price, 2)
+            return {
+                "total": total_capacity,
+                "sold": total_sold,
+                "price": avg_price,
+                "gross": round(gross, 2),
+            }
+        except Exception:
+            return None
+
+
+async def fetch_tgv_for_date(date_obj: date, movie_ids: list, default_lang: str = "Unknown"):
     date_str = to_tgv_date(date_obj)
     api_base = "https://api.tgv.com.my/api/boxoffice/v1"
     shows = []
     async with aiohttp.ClientSession() as session:
         for movie_id in movie_ids:
             print(f"    📽️ TGV: Movie ID {movie_id}")
+            headers = {
+                "Content-Type": "application/json",
+                "User-Agent": get_random_user_agent(),
+                "Accept": "application/json",
+            }
+            status, text = await request_with_retry(
+                session,
+                "POST",
+                f"{api_base}/moviesession_getmoviecinemas",
+                json={"businessday": date_str, "movieid": movie_id, "experienceGroup": ""},
+                headers=headers,
+            )
+            if status != 200 or not text:
+                continue
             try:
-                url_cinemas = f"{api_base}/moviesession_getmoviecinemas"
-                payload = {"businessday": date_str, "movieid": movie_id, "experienceGroup": ""}
-                headers = {
-                    "Content-Type": "application/json",
-                    "User-Agent": get_random_user_agent(),
-                    "Accept": "application/json",
-                }
-                async with session.post(url_cinemas, json=payload, headers=headers, timeout=10) as resp:
-                    if resp.status != 200:
-                        print(f"      ⚠️ Cinema fetch failed (HTTP {resp.status})")
-                        continue
-                    data = await resp.json()
-                    cinemas = data["results"]["locations"]
-                    all_cinemas = []
-                    for loc in cinemas:
-                        for c in loc["cinemaids"]:
-                            all_cinemas.append({"cinemaid": c["cinemaid"], "state": loc["state"]})
-                    if not all_cinemas:
-                        print(f"      ⚠️ No cinemas found for {date_str}")
-                        continue
-                    print(f"      🏢 Found {len(all_cinemas)} cinemas")
-            except Exception as e:
-                print(f"      ❌ Error fetching cinemas: {e}")
+                locations = json.loads(text)["results"]["locations"]
+                all_cinemas = [
+                    {"cinemaid": c["cinemaid"], "state": loc.get("state", "")}
+                    for loc in locations
+                    for c in loc.get("cinemaids", [])
+                ]
+            except Exception:
+                continue
+            if not all_cinemas:
                 continue
 
-            cinema_tasks = []
-            for cinema in all_cinemas:
-                cinema_tasks.append(fetch_tgv_sessions(session, cinema["cinemaid"], movie_id, date_str))
-            session_results = await asyncio.gather(*cinema_tasks, return_exceptions=True)
-            all_sessions = []
-            for idx, res in enumerate(session_results):
-                if isinstance(res, list):
-                    all_sessions.extend(res)
-                    print(f"        Cinema {all_cinemas[idx]['cinemaid']}: {len(res)} sessions")
-                elif isinstance(res, Exception):
-                    print(f"        Cinema {all_cinemas[idx]['cinemaid']}: error - {res}")
+            session_results = await asyncio.gather(
+                *[fetch_tgv_sessions(session, c, movie_id, date_str) for c in all_cinemas],
+                return_exceptions=True,
+            )
+            all_sessions = [s for res in session_results if isinstance(res, list) for s in res]
             if not all_sessions:
-                print(f"      ⚠️ No sessions found for movie {movie_id}")
                 continue
-            print(f"      🎬 Total sessions: {len(all_sessions)}")
 
-            print(f"      💺 Fetching seat data for {len(all_sessions)} sessions...")
-            seat_tasks = []
-            for sess in all_sessions:
-                seat_tasks.append(fetch_tgv_seat(session, sess["cinemaid"], sess["sessionid"], date_str))
+            seat_tasks = [fetch_tgv_seat(session, s["cinemaid"], s["sessionid"]) for s in all_sessions]
 
             async def fetch_with_index(idx, coro):
                 return idx, await coro
 
             indexed_tasks = [fetch_with_index(i, task) for i, task in enumerate(seat_tasks)]
             seat_results = [None] * len(seat_tasks)
-            with tqdm(total=len(seat_tasks), desc="      Seats", leave=False) as pbar:
+
+            with tqdm(total=len(seat_tasks), desc="      TGV Seats", leave=False) as pbar:
                 for future in asyncio.as_completed(indexed_tasks):
                     idx, result = await future
                     seat_results[idx] = result
@@ -768,12 +1142,12 @@ async def fetch_tgv_for_date(date_obj, movie_ids):
                         "date": date_str,
                         "chain": "TGV",
                         "movie_title": "",
-                        "movie_id": movie_id,
-                        "theatre": str(sess["cinemaid"]),
-                        "city": "",
-                        "state": "",
-                        "format": "Standard",
-                        "language": "Unknown",
+                        "movie_id": str(movie_id),
+                        "theatre": sess["cinema_name"],
+                        "city": sess["city"],
+                        "state": sess["state"],
+                        "format": sess["format"],
+                        "language": default_lang,
                         "totalSeatSold": seat_data["sold"],
                         "totalSeatCount": seat_data["total"],
                         "occupancy": round((seat_data["sold"] / seat_data["total"]) * 100, 2) if seat_data["total"] else 0.0,
@@ -782,298 +1156,196 @@ async def fetch_tgv_for_date(date_obj, movie_ids):
                     })
     return shows
 
+
 # ================= GSC FETCH =================
 async def fetch_gsc_seat(session, show, date_str):
     async with seat_sem:
+        price_url = (
+            "https://epaymentapi.gsc.com.my/showtimews/service.asmx/"
+            f"getTicketPricingEpaySpecialV5?locationid={show['location_id']}"
+            f"&hallid={show['hall']}&filmid={show['film_id']}"
+            f"&showdate={date_str}&showtime={show['time']}"
+        )
+        status_p, price_xml = await request_with_retry(session, "GET", price_url)
+        price_map = {}
+        if status_p == 200 and price_xml:
+            try:
+                price_root = ET.fromstring(price_xml)
+                for ticket in price_root.findall(".//ticket"):
+                    cat = ticket.get("seatcategory")
+                    if cat:
+                        price_map[cat] = float(ticket.get("price", "0"))
+                if not price_map:
+                    first = price_root.find(".//ticket")
+                    if first is not None:
+                        price_map[first.get("seatcategory", "ADULT")] = float(first.get("price", "0"))
+            except Exception:
+                pass
+
+        seat_url = (
+            "https://epaymentapi.gsc.com.my/showtimews/service.asmx/"
+            f"getHallSeatStatus?locationid={show['location_id']}"
+            f"&hallid={show['hall']}&showdate={date_str}&showtime={show['time']}"
+        )
+        status_s, seat_xml = await request_with_retry(session, "GET", seat_url)
+        if status_s != 200 or not seat_xml:
+            return None
+
         try:
-            price_url = (
-                "https://epaymentapi.gsc.com.my/showtimews/service.asmx/"
-                f"getTicketPricingEpaySpecialV5?"
-                f"locationid={show['location_id']}"
-                f"&hallid={show['hall']}"
-                f"&filmid={show['film_id']}"
-                f"&showdate={date_str}"
-                f"&showtime={show['time']}"
-            )
-
-            async with session.get(price_url, timeout=10) as resp_price:
-                if resp_price.status != 200:
-                    price_map = {}
-                else:
-                    price_xml = await resp_price.text()
-                    price_root = ET.fromstring(price_xml)
-                    price_map = {}
-
-                    for ticket in price_root.findall(".//ticket"):
-                        cat = ticket.get("seatcategory")
-                        if cat:
-                            price = float(ticket.get("price", "0"))
-                            price_map[cat] = price
-
-                    if not price_map:
-                        first = price_root.find(".//ticket")
-                        if first is not None:
-                            cat = first.get("seatcategory", "ADULT")
-                            price = float(first.get("price", "0"))
-                            price_map[cat] = price
-
-            seat_url = (
-                "https://epaymentapi.gsc.com.my/showtimews/service.asmx/"
-                f"getHallSeatStatus?"
-                f"locationid={show['location_id']}"
-                f"&hallid={show['hall']}"
-                f"&showdate={date_str}"
-                f"&showtime={show['time']}"
-            )
-
-            async with session.get(seat_url, timeout=10) as resp_seat:
-                if resp_seat.status != 200:
-                    return None
-
-                seat_xml = await resp_seat.text()
-                seat_root = ET.fromstring(seat_xml)
-                cols = seat_root.findall(".//col")
-
-                total = len(cols)
-                sold = 0
-                gross = 0.0
-
-                for col in cols:
-                    status = col.get("status")
-
-                    if status != "A":
-                        sold += 1
-                        cat = col.get("seatcategory")
-                        price = price_map.get(cat, 0.0)
-                        gross += price
-
-                avg_price = gross / sold if sold else 0.0
-
-                return {
-                    "total": total,
-                    "sold": sold,
-                    "price": avg_price,
-                    "gross": round(gross, 2),
-                }
-
-        except Exception as e:
-            print(f"      GSC seat fetch error: {e}")
+            seat_root = ET.fromstring(seat_xml)
+            cols = seat_root.findall(".//col")
+            total = len(cols)
+            sold = 0
+            gross = 0.0
+            for col in cols:
+                if col.get("status") != "A":
+                    sold += 1
+                    gross += price_map.get(col.get("seatcategory"), 0.0)
+            fallback_price = next(iter(price_map.values()), 0.0)
+            avg_price = round(gross / sold, 2) if sold else round(fallback_price, 2)
+            return {
+                "total": total,
+                "sold": sold,
+                "price": avg_price,
+                "gross": round(gross, 2),
+            }
+        except Exception:
             return None
 
 
-async def fetch_gsc_for_parent(session, date_str, gsc_id):
-    """
-    Fetch all GSC shows for one parent movie ID.
-
-    Each GSC parent ID is handled independently so a failed ID does
-    not prevent the remaining configured GSC IDs from being scraped.
-    """
+async def fetch_gsc_for_parent(session, date_str: str, gsc_id: str, default_lang: str = "Unknown"):
     base_show = (
         "https://epaymentapi.gsc.com.my/showtimews/service.asmx/"
-        f"getShowTimesByMovie_ParentChild_V2?"
-        f"parentid={gsc_id}&oprndate={date_str}"
+        f"getShowTimesByMovie_ParentChild_V2?parentid={gsc_id}&oprndate={date_str}"
     )
-
+    status, xml_text = await request_with_retry(session, "GET", base_show)
+    if status != 200 or not xml_text:
+        return []
     try:
-        async with session.get(base_show, timeout=10) as resp:
-            if resp.status != 200:
-                print(f"    GSC ID {gsc_id}: fetch failed (HTTP {resp.status})")
-                return []
-
-            xml_text = await resp.text()
-            root = ET.fromstring(xml_text)
-
-            show_list = []
-
-            for loc in root.findall(".//location"):
-                theatre = loc.get("name", "")
-                location_id = loc.get("id", "")
-
-                for child in loc.findall("child"):
-                    film_id = child.get("code", "")
-
-                    for show_elem in child.findall("show"):
-                        hid = show_elem.get("hid", "")
-                        time = show_elem.get("time", "")
-
-                        if not location_id or not hid or not time:
-                            continue
-
-                        show_list.append({
-                            "location_id": location_id,
-                            "film_id": film_id,
-                            "theatre": theatre,
-                            "hall": hid,
-                            "time": time,
-                            "gsc_parent_id": gsc_id,
-                        })
-
-            location_count = len({
-                s["location_id"]
-                for s in show_list
-                if s.get("location_id")
-            })
-
-            print(
-                f"    GSC ID {gsc_id}: Found "
-                f"{len(show_list)} shows across {location_count} locations"
-            )
-
-            if not show_list:
-                return []
-
-            print(
-                f"      💺 GSC ID {gsc_id}: "
-                f"Fetching seat data for {len(show_list)} shows..."
-            )
-
-            seat_tasks = [
-                fetch_gsc_seat(session, show_obj, date_str)
-                for show_obj in show_list
-            ]
-
-            async def fetch_with_index(idx, coro):
-                return idx, await coro
-
-            indexed_tasks = [
-                fetch_with_index(i, task)
-                for i, task in enumerate(seat_tasks)
-            ]
-
-            seat_results = [None] * len(seat_tasks)
-
-            with tqdm(
-                total=len(seat_tasks),
-                desc=f"      GSC {gsc_id} Seats",
-                leave=False
-            ) as pbar:
-                for future in asyncio.as_completed(indexed_tasks):
-                    idx, result = await future
-                    seat_results[idx] = result
-                    pbar.update(1)
-
-            shows = []
-
-            for idx, seat_data in enumerate(seat_results):
-                if isinstance(seat_data, dict) and seat_data:
-                    show_obj = show_list[idx]
-
-                    shows.append({
-                        # Keep the original GSC showtime ID format so that
-                        # identical physical shows returned by multiple
-                        # parent IDs deduplicate correctly.
-                        "showtime_id": (
-                            f"GSC_{show_obj['location_id']}_"
-                            f"{show_obj['hall']}_{show_obj['time']}"
-                        ),
-                        "date": date_str,
-                        "chain": "GSC",
-                        "movie_title": "",
-                        "movie_id": str(gsc_id),
-                        "theatre": show_obj["theatre"],
-                        "city": "",
-                        "state": "",
-                        "format": "Standard",
-                        "language": "Unknown",
-                        "totalSeatSold": seat_data["sold"],
-                        "totalSeatCount": seat_data["total"],
-                        "occupancy": (
-                            round(
-                                (seat_data["sold"] / seat_data["total"]) * 100,
-                                2
-                            )
-                            if seat_data["total"]
-                            else 0.0
-                        ),
-                        "adultTicketPrice": seat_data["price"],
-                        "grossRevenueMYR": seat_data["gross"],
-                    })
-
-            return shows
-
-    except Exception as e:
-        print(f"    GSC ID {gsc_id} fetch error for {date_str}: {e}")
+        root = ET.fromstring(xml_text)
+    except Exception:
         return []
 
+    show_list = []
+    for loc in root.findall(".//location"):
+        theatre = loc.get("name", "")
+        location_id = loc.get("id", "")
+        epay_name = loc.get("epayment_name", "")
+        state = epay_name.split(" - ")[0].strip() if " - " in epay_name else ""
+        for child in loc.findall("child"):
+            film_id = child.get("code", "")
+            child_lang = normalize_language(child.get("lang") or default_lang)
+            for show_elem in child.findall("show"):
+                hid = show_elem.get("hid", "")
+                time = show_elem.get("time", "")
+                show_type = show_elem.get("type") or "2D"
+                if location_id and hid and time:
+                    show_list.append({
+                        "location_id": location_id,
+                        "film_id": film_id,
+                        "theatre": theatre,
+                        "city": "",
+                        "state": state,
+                        "format": show_type,
+                        "language": child_lang if child_lang != "Unknown" else default_lang,
+                        "hall": hid,
+                        "time": time,
+                    })
 
-async def fetch_gsc_for_date(date_obj, gsc_ids):
-    """
-    Fetch GSC data for multiple parent movie IDs.
+    if not show_list:
+        return []
 
-    Example:
-        gsc_ids = [6413, 6409, 6412, 6360]
+    seat_tasks = [fetch_gsc_seat(session, show_obj, date_str) for show_obj in show_list]
 
-    All IDs are fetched independently using one shared HTTP session.
-    Results are combined and deduplicated by showtime_id.
-    """
+    async def fetch_with_index(idx, coro):
+        return idx, await coro
+
+    indexed_tasks = [fetch_with_index(i, task) for i, task in enumerate(seat_tasks)]
+    seat_results = [None] * len(seat_tasks)
+
+    with tqdm(total=len(seat_tasks), desc=f"      GSC {gsc_id} Seats", leave=False) as pbar:
+        for future in asyncio.as_completed(indexed_tasks):
+            idx, result = await future
+            seat_results[idx] = result
+            pbar.update(1)
+
+    shows = []
+    for idx, seat_data in enumerate(seat_results):
+        if isinstance(seat_data, dict) and seat_data:
+            show_obj = show_list[idx]
+            shows.append({
+                "showtime_id": f"GSC_{show_obj['location_id']}_{show_obj['hall']}_{show_obj['time']}",
+                "date": date_str,
+                "chain": "GSC",
+                "movie_title": "",
+                "movie_id": str(gsc_id),
+                "theatre": show_obj["theatre"],
+                "city": show_obj["city"],
+                "state": show_obj["state"],
+                "format": show_obj["format"],
+                "language": show_obj["language"],
+                "totalSeatSold": seat_data["sold"],
+                "totalSeatCount": seat_data["total"],
+                "occupancy": round((seat_data["sold"] / seat_data["total"]) * 100, 2) if seat_data["total"] else 0.0,
+                "adultTicketPrice": seat_data["price"],
+                "grossRevenueMYR": seat_data["gross"],
+            })
+    return shows
+
+
+async def fetch_gsc_for_date(date_obj: date, gsc_ids: list, default_lang: str = "Unknown"):
     date_str = to_gsc_date(date_obj)
-
-    if isinstance(gsc_ids, (str, int)):
-        gsc_ids = get_gsc_ids({"gscIds": gsc_ids})
-    else:
-        gsc_ids = get_gsc_ids({"gscIds": gsc_ids})
-
+    gsc_ids = get_gsc_ids({"gscIds": gsc_ids})
     if not gsc_ids:
         return []
 
     print(f"    GSC: Processing {len(gsc_ids)} parent ID(s): {', '.join(gsc_ids)}")
-
     async with aiohttp.ClientSession() as session:
-        tasks = [
-            fetch_gsc_for_parent(session, date_str, gsc_id)
-            for gsc_id in gsc_ids
-        ]
-
-        results = await asyncio.gather(*tasks, return_exceptions=True)
+        results = await asyncio.gather(
+            *[fetch_gsc_for_parent(session, date_str, gid, default_lang) for gid in gsc_ids],
+            return_exceptions=True,
+        )
 
     combined = {}
-
     for gsc_id, result in zip(gsc_ids, results):
         if isinstance(result, Exception):
             print(f"    ⚠️ GSC ID {gsc_id} failed: {result}")
             continue
-
         for show in result:
-            sid = str(show["showtime_id"])
-
-            # Do not duplicate a physical show if two GSC parent IDs
-            # return the same location + hall + time.
-            combined[sid] = show
+            combined[str(show["showtime_id"])] = show
 
     shows = list(combined.values())
-
-    print(
-        f"    ✅ GSC: Combined {len(shows)} unique shows "
-        f"from {len(gsc_ids)} parent ID(s)"
-    )
-
+    print(f"    ✅ GSC: Combined {len(shows)} unique shows from {len(gsc_ids)} parent ID(s)")
     return shows
+
 
 # ================= MERGE LOGIC =================
 def merge_show(old, new):
-    """Replace only when the new scrape looks valid."""
-
+    """Replace only when the new scrape looks valid; backfill missing metadata fields."""
     if not old:
         return new
-
     if "error" in new:
         return old
 
-    # Seat fetch failed / invalid response
+    # If seat fetch failed / returned all zeros, still backfill missing metadata on old record
     if (
         new.get("totalSeatCount", 0) == 0
         and new.get("totalSeatSold", 0) == 0
         and new.get("grossRevenueMYR", 0) == 0
     ):
+        for field in ("theatre", "city", "state", "format", "language"):
+            if new.get(field) and new.get(field) not in ("Unknown", ""):
+                old[field] = new[field]
         return old
 
     total = new.get("totalSeatCount", 0)
     sold = new.get("totalSeatSold", 0)
-
     new["occupancy"] = round((sold / total) * 100, 2) if total else 0.0
-    new["grossRevenueMYR"] = round(new.get("adultTicketPrice", 0.0) * sold, 2)
+    if not new.get("grossRevenueMYR") and new.get("adultTicketPrice", 0.0) > 0:
+        new["grossRevenueMYR"] = round(new.get("adultTicketPrice", 0.0) * sold, 2)
 
     return new
+
 
 # ================= MAIN =================
 async def main():
@@ -1082,116 +1354,78 @@ async def main():
     except Exception:
         print("⚠️ ZoneInfo failed; falling back to UTC")
         tz = ZoneInfo("UTC")
-    today = datetime.now(tz).date()
+
+    today = date.fromisoformat(TARGET_DATE_OVERRIDE) if TARGET_DATE_OVERRIDE else datetime.now(tz).date()
     print(f"📅 Today in Malaysia: {today.strftime('%Y-%m-%d')}")
 
+    MOVIES = await discover_indian_movies_across_malaysia(today)
     if not MOVIES:
-        print("❌ No movies configured. Exiting.")
+        print("❌ No Indian movies auto-detected today. Exiting.")
         return
 
-    # Build date → movies mapping
     movies_by_date = defaultdict(list)
     for movie in MOVIES:
         start_date = date.fromisoformat(movie["dateStart"])
         end_date = date.fromisoformat(movie["dateEnd"])
         if today <= end_date:
             first_date = max(today, start_date)
-            if first_date <= end_date:
-                for i in range((end_date - first_date).days + 1):
-                    scrape_date = first_date + timedelta(days=i)
-                    movies_by_date[scrape_date].append(movie)
+            for i in range((end_date - first_date).days + 1):
+                movies_by_date[first_date + timedelta(days=i)].append(movie)
         else:
             movies_by_date[today].append(movie)
 
-    for target_date, movies_for_date in movies_by_date.items():
+    for target_date, movies_for_date in sorted(movies_by_date.items()):
         print(f"\n📅 Processing date: {target_date.strftime('%Y-%m-%d')}")
 
-        # Load existing shows – start with a copy of all old data
         existing_shows = load_boxoffice_file(target_date)
-        old_dict = {str(s.get("showtime_id")): s for s in existing_shows if "error" not in s}
-        print(f"📂 Loaded {len(old_dict)} existing shows (excluding errors).")
-
-        # This will be the final merged dictionary; we will remove stale entries per source as needed.
-        merged_dict = old_dict.copy()
+        merged_dict = {str(s.get("showtime_id")): s for s in existing_shows if "error" not in s}
+        print(f"📂 Loaded {len(merged_dict)} existing shows.")
 
         for movie in movies_for_date:
             movie_name = movie["name"]
-            print(f"  🎬 Scraping {movie_name} for {target_date.strftime('%Y-%m-%d')}")
+            default_lang = movie.get("language", "Indian")
+            print(f"  🎬 Scraping {movie_name} [{default_lang}] for {target_date.strftime('%Y-%m-%d')}")
 
-            # Build list of (chain_name, movie_ids, coroutine)
             sources = []
             if movie.get("fstIds"):
-                sources.append(("FST", movie["fstIds"], fetch_fst_for_date(target_date, movie["fstIds"])))
+                sources.append(("FST", fetch_fst_for_date(target_date, movie["fstIds"], default_lang)))
             if movie.get("tgvIds"):
-                sources.append(("TGV", movie["tgvIds"], fetch_tgv_for_date(target_date, movie["tgvIds"])))
+                sources.append(("TGV", fetch_tgv_for_date(target_date, movie["tgvIds"], default_lang)))
             gsc_ids = get_gsc_ids(movie)
             if gsc_ids:
-                sources.append(("GSC", gsc_ids, fetch_gsc_for_date(target_date, gsc_ids)))
+                sources.append(("GSC", fetch_gsc_for_date(target_date, gsc_ids, default_lang)))
 
             if not sources:
-                print(f"    ⚠️ No sources configured for {movie_name}, skipping.")
+                print(f"    ⚠️ No chain IDs found for {movie_name}, skipping.")
                 continue
 
-            tasks = [src[2] for src in sources]
-            results = await asyncio.gather(*tasks, return_exceptions=True)
+            results = await asyncio.gather(*[src[1] for src in sources], return_exceptions=True)
 
-            for idx, result in enumerate(results):
-                chain_name, ids, _ = sources[idx]
+            for (chain_name, _), result in zip(sources, results):
                 if isinstance(result, Exception):
                     print(f"    ⚠️ {chain_name} fetch failed for {movie_name}: {result}")
-                    continue  # keep old shows for this source
+                    continue
 
-                fresh_shows = result  # list of shows
-                
-                ids = [s["showtime_id"] for s in fresh_shows]
-                
-                if len(ids) != len(set(ids)):
-                    print(f"⚠️ Duplicate {chain_name} showtime_ids in this scrape!")
-                
+                fresh_shows = result
                 print(
-                    chain_name,
-                    "shows =", len(fresh_shows),
-                    "sold =", sum(s["totalSeatSold"] for s in fresh_shows),
-                    "gross =", round(sum(s["grossRevenueMYR"] for s in fresh_shows), 2)
+                    f"    ✅ {chain_name}: shows={len(fresh_shows)} "
+                    f"sold={sum(s['totalSeatSold'] for s in fresh_shows)} "
+                    f"gross=RM {round(sum(s['grossRevenueMYR'] for s in fresh_shows), 2)}"
                 )
-                
-                
-                
-                print(f"    ✅ {chain_name} fetched {len(fresh_shows)} shows for {movie_name}")
 
-                # Convert ids to set of strings for matching
-                movie_id_set = set(str(i) for i in ids)
-
-                # Merge into existing data. Never delete missing shows.
                 for fresh in fresh_shows:
                     fresh["movie_title"] = movie_name
-
                     sid = str(fresh["showtime_id"])
-                    old = merged_dict.get(sid)
+                    merged_dict[sid] = merge_show(merged_dict.get(sid), fresh)
 
-                    if old:
-                        merged_dict[sid] = merge_show(old, fresh)
-                    else:
-                        merged_dict[sid] = fresh
-
-        # After processing all movies, merged_dict contains the final set
         merged_shows = list(merged_dict.values())
         print(f"🔄 After merging: {len(merged_shows)} shows.")
 
         error_shows = [s for s in merged_shows if "error" in s]
-        
-        
-        fst = [s for s in merged_shows if s["chain"] == "FST"]
-        
-        print(
-            "MERGED FST:",
-            len(fst),
-            sum(s["totalSeatSold"] for s in fst),
-            round(sum(s["grossRevenueMYR"] for s in fst), 2)
-        )
         save_boxoffice_file(target_date, merged_shows, error_shows)
 
     print("\n✅ Done.")
+
 
 if __name__ == "__main__":
     print("🚀 Script started")
