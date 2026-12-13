@@ -1,32 +1,61 @@
-name: Malaysia Box Office Scraper
+name: Malaysia Box Office (Today)
 
 on:
   schedule:
-    - cron: '0 * * * *'   # every hour
-  workflow_dispatch:        # allow manual trigger
+    - cron: '0 * * * *'   # hourly
+  workflow_dispatch:
+
+concurrency:
+  group: malaysia-boxoffice
+  cancel-in-progress: false
+
+permissions:
+  contents: read
 
 jobs:
   scrape:
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     steps:
-      - name: Checkout code (main repo)
-        uses: actions/checkout@v3
+      - name: Checkout code (public repo)
+        uses: actions/checkout@v4
+        with: { fetch-depth: 1 }
 
-      - name: Set up Python
-        uses: actions/setup-python@v4
+      - uses: actions/setup-python@v5
         with:
           python-version: '3.10'
 
       - name: Install dependencies
-        run: pip install -r requirements.txt
-
-      - name: Run boxoffice scraper (with retries)
-        env:
-          GH_PAT: ${{ secrets.GH_PAT }}
-          PYTHONUNBUFFERED: 1       # force stdout/stderr to be unbuffered
         run: |
-          for i in 1 2 3; do
-            echo "Attempt $i to run scraper..."
-            python -u boxoffice.py && break   # -u also ensures no buffering
-            if [ $i -lt 3 ]; then sleep 10; else exit 1; fi
+          python -m pip install --upgrade pip
+          pip install requests aiohttp beautifulsoup4 tqdm
+
+      - name: Run boxoffice scraper (today, retry on failure)
+        env:
+          GH_PAT:         ${{ secrets.GH_PAT }}
+          REPO_OWNER:     text2027mail
+          REPO_NAME:      malaysiabo2026
+          OUTPUT_DIR:     my-boxoffice
+          DAYS_AHEAD:     '0'
+          PYTHONUNBUFFERED: '1'
+        run: |
+          set +e
+          MAX_ATTEMPTS=3
+          for attempt in $(seq 1 $MAX_ATTEMPTS); do
+            echo "══════════ Attempt $attempt / $MAX_ATTEMPTS — boxoffice (today) ══════════"
+            TARGET_DATE=$(TZ='Asia/Kuala_Lumpur' date +%Y-%m-%d) \
+              python -u boxoffice.py
+            rc=$?
+            if [ $rc -eq 0 ]; then
+              echo "✓ Success on attempt $attempt"
+              exit 0
+            fi
+            if [ $attempt -lt $MAX_ATTEMPTS ]; then
+              wait=$((attempt * 15))
+              echo "⚠ Run failed (rc=$rc) — retry in ${wait}s"
+              sleep $wait
+            else
+              echo "✗ Failed after $MAX_ATTEMPTS attempts"
+              exit 1
+            fi
           done
