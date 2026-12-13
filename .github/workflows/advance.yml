@@ -1,0 +1,62 @@
+name: Malaysia Advance (Tomorrow)
+
+on:
+  schedule:
+    - cron: '0 */6 * * *'   # every 6 hours
+  workflow_dispatch:
+
+concurrency:
+  group: malaysia-advance
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  scrape:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout code (public repo)
+        uses: actions/checkout@v4
+        with: { fetch-depth: 1 }
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install requests aiohttp beautifulsoup4 tqdm
+
+      - name: Run advance scraper (tomorrow, retry on failure)
+        env:
+          GH_PAT:         ${{ secrets.GH_PAT }}
+          REPO_OWNER:     text2027mail
+          REPO_NAME:      malaysiabo2026
+          OUTPUT_DIR:     my-advance
+          DAYS_AHEAD:     '0'
+          PYTHONUNBUFFERED: '1'
+        run: |
+          set +e
+          MAX_ATTEMPTS=3
+          TARGET_DATE=$(TZ='Asia/Kuala_Lumpur' date -d '+1 day' +%Y-%m-%d)
+          echo "▸ Target (advance): $TARGET_DATE"
+          for attempt in $(seq 1 $MAX_ATTEMPTS); do
+            echo "══════════ Attempt $attempt / $MAX_ATTEMPTS — advance ($TARGET_DATE) ══════════"
+            TARGET_DATE="$TARGET_DATE" python -u boxoffice.py
+            rc=$?
+            if [ $rc -eq 0 ]; then
+              echo "✓ Success on attempt $attempt"
+              exit 0
+            fi
+            if [ $attempt -lt $MAX_ATTEMPTS ]; then
+              wait=$((attempt * 15))
+              echo "⚠ Run failed (rc=$rc) — retry in ${wait}s"
+              sleep $wait
+            else
+              echo "✗ Failed after $MAX_ATTEMPTS attempts"
+              exit 1
+            fi
+          done
