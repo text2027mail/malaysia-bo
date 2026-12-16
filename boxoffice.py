@@ -34,6 +34,11 @@ TARGET_DATE_OVERRIDE = os.getenv("TARGET_DATE", "").strip()
 OUTPUT_DIR = os.getenv("OUTPUT_DIR", "my-boxoffice").strip() or "my-boxoffice"     # ← NEW (1/3)
 ENABLE_ADVANCE_SEED = os.getenv("ENABLE_ADVANCE_SEED", "true").lower() in ("1", "true", "yes")  # ← NEW (2/3)
 
+# ─── TRACK KEYWORDS (single source of truth — add/remove here) ───
+# Any movie whose title contains any of these phrases (case-insensitive substring)
+# is tracked regardless of language. e.g. "Avengers Doomsday", "Avengers Endgame Encore".
+TRACK_KEYWORDS = ["doomsday", "avengers"]
+
 # Derive mode for logging (env override allowed)
 MODE = os.getenv("MODE", "").strip()
 if not MODE:
@@ -48,12 +53,18 @@ if not MODE:
 EXTRA_MOVIES = []
 
 # Titles to ignore even if fuzzy matching flags them
+# NOTE: keyword-tracked titles (see TRACK_KEYWORDS) bypass this list.
 EXCLUDE_TITLES = {
-    "avengers endgame encore",
-    "avengers doomsday",
     "spiderman brand new day",
     "spider man brand new day",
 }
+
+
+def matches_track_keyword(title: str) -> bool:
+    """Return True if title contains any TRACK_KEYWORDS phrase (case-insensitive substring)."""
+    tl = (title or "").lower()
+    return any(kw.lower() in tl for kw in TRACK_KEYWORDS)
+
 
 # ================= INDIAN MOVIE AUTO-DETECTION RULES =================
 INDIAN_LANGUAGES = {
@@ -504,7 +515,8 @@ async def discover_fst_movies(session: aiohttp.ClientSession, target_date: date)
         if not token or not raw_title or token.lower().startswith("select"):
             continue
         is_ind, norm_lang, _ = is_indian_movie(raw_title, "", "FST")
-        if is_ind:
+        # Include if Indian OR matches a tracked keyword
+        if is_ind or matches_track_keyword(raw_title):
             candidates.append((token, raw_title, norm_lang))
 
     fst_dates = [to_fst_date(target_date), to_fst_date(target_date + timedelta(days=1))]
@@ -572,7 +584,7 @@ async def discover_fst_movies(session: aiohttp.ClientSession, target_date: date)
     for item in resolved:
         if isinstance(item, dict):
             discovered.append(item)
-    print(f"  🔎 FST Discovery: resolved {len(discovered)} Indian ID(s) from {len(candidates)} candidate(s)")
+    print(f"  🔎 FST Discovery: resolved {len(discovered)} ID(s) from {len(candidates)} candidate(s)")
     return discovered
 
 
@@ -638,7 +650,7 @@ async def discover_gsc_movies(session: aiohttp.ClientSession, date_obj: date) ->
 
 
 async def discover_indian_movies_across_malaysia(target_date: date) -> list[dict]:
-    print("\n🇮🇳 Auto-detecting Indian movies across Malaysia (FST + TGV + GSC)...")
+    print("\n🇮🇳 Auto-detecting Indian + keyword-tracked movies across Malaysia (FST + TGV + GSC)...")
     async with aiohttp.ClientSession() as session:
         fst_list, tgv_list, gsc_list = await asyncio.gather(
             discover_fst_movies(session, target_date),
@@ -657,7 +669,11 @@ async def discover_indian_movies_across_malaysia(target_date: date) -> list[dict
     clusters: list[dict] = []
     for item in all_listings:
         key = normalize_title_key(item["title"])
-        if not key or key in EXCLUDE_TITLES:
+        is_kw = matches_track_keyword(item["title"])
+        if not key:
+            continue
+        # Keyword-tracked titles bypass the exclusion list
+        if key in EXCLUDE_TITLES and not is_kw:
             continue
         is_ind, norm_lang, reason = is_indian_movie(item["title"], item["raw_language"], item["chain"])
         matched_cluster = None
@@ -684,7 +700,7 @@ async def discover_indian_movies_across_malaysia(target_date: date) -> list[dict
                 "key": key, "name": item["title"], "primary_lang": norm_lang,
                 "fstIds": [], "tgvIds": [], "gscIds": [],
                 "languages": set(), "reasons": set(),
-                "is_indian": False, "explicit_non_indian": False,
+                "is_indian": False, "is_keyword_tracked": False, "explicit_non_indian": False,
             }
             clusters.append(matched_cluster)
         if len(item["title"]) > len(matched_cluster["name"]) and "(" not in item["title"]:
@@ -696,6 +712,8 @@ async def discover_indian_movies_across_malaysia(target_date: date) -> list[dict
             matched_cluster["reasons"].add(reason)
         elif reason.startswith("non_indian_language"):
             matched_cluster["explicit_non_indian"] = True
+        if is_kw:
+            matched_cluster["is_keyword_tracked"] = True
         if item["chain"] == "FST" and item["id"] not in matched_cluster["fstIds"]:
             matched_cluster["fstIds"].append(item["id"])
         elif item["chain"] == "TGV" and item["id"] not in matched_cluster["tgvIds"]:
@@ -705,10 +723,12 @@ async def discover_indian_movies_across_malaysia(target_date: date) -> list[dict
 
     valid_clusters = []
     for c in clusters:
-        if not c["is_indian"]:
+        # Keep if Indian OR keyword-tracked
+        if not (c["is_indian"] or c["is_keyword_tracked"]):
             continue
         indian_langs = [l for l in c["languages"] if l in set(INDIAN_LANGUAGES.values())]
-        if c["explicit_non_indian"] and not indian_langs:
+        # Non-Indian language hint alone rejects — UNLESS keyword-tracked
+        if c["explicit_non_indian"] and not indian_langs and not c["is_keyword_tracked"]:
             continue
         valid_clusters.append((c, indian_langs))
 
@@ -719,7 +739,13 @@ async def discover_indian_movies_across_malaysia(target_date: date) -> list[dict
     indian_movies = []
     date_end = target_date + timedelta(days=max(0, DAYS_AHEAD))
     for c, indian_langs in valid_clusters:
-        primary_lang = indian_langs[0] if indian_langs else (next(iter(c["languages"]), "Indian"))
+        if indian_langs:
+            primary_lang = indian_langs[0]
+        elif c["is_keyword_tracked"]:
+            # Use actual detected language (e.g. English) or fallback to Unknown — NOT "Indian"
+            primary_lang = next(iter(c["languages"]), "Unknown")
+        else:
+            primary_lang = next(iter(c["languages"]), "Indian")
         display_name = c["name"]
         if (
             key_counts[c["key"]] > 1
@@ -760,9 +786,10 @@ async def discover_indian_movies_across_malaysia(target_date: date) -> list[dict
                 "dateEnd": extra.get("dateEnd", date_end.strftime("%Y-%m-%d")),
             })
 
-    print(f"✅ Auto-detected {len(indian_movies)} Indian movie(s) in Malaysia:")
+    print(f"✅ Auto-detected {len(indian_movies)} movie(s) in Malaysia:")
     for m in indian_movies:
-        print(f"   • {m['name']} [{m['language']}] -> FST:{m['fstIds']} TGV:{len(m['tgvIds'])} GSC:{m['gscIds']}")
+        tag = " [TRACKED-KEYWORD]" if matches_track_keyword(m["name"]) else ""
+        print(f"   • {m['name']} [{m['language']}]{tag} -> FST:{m['fstIds']} TGV:{len(m['tgvIds'])} GSC:{m['gscIds']}")
     return indian_movies
 
 
@@ -1240,10 +1267,11 @@ async def main():
     print(f"📅 Today in Malaysia: {today.strftime('%Y-%m-%d')}")
     print(f"📂 Output directory: {OUTPUT_DIR}   (mode={MODE})")
     print(f"🔄 Advance-seed: {'enabled' if is_boxoffice_mode else 'disabled'}")
+    print(f"🎯 Track keywords: {TRACK_KEYWORDS}")
 
     MOVIES = await discover_indian_movies_across_malaysia(today)
     if not MOVIES:
-        print("❌ No Indian movies auto-detected today. Exiting.")
+        print("❌ No movies auto-detected today. Exiting.")
         return
 
     movies_by_date = defaultdict(list)
